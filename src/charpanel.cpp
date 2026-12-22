@@ -590,7 +590,7 @@ void CharPanel_Draw() {
     lastShade = (int)((m.menu || !Player() ? 235 : 140) * a);
     R::Rect(0, 0, (float)W(), (float)H(), Col(0, 0, 0, lastShade));
     float w = fminf(px(1600), W() - px(60));
-    float h = fminf(px(880), H() - px(150));
+    float h = fminf(px(R::Narrow(w) ? 1060 : 880), H() - px(150));
     float x = (W() - w) * 0.5f, y = (H() - h) * 0.5f - px(30);
     UIK::Panel(x, y, w, h, px(20), a);
     std::string title = m.title;
@@ -670,7 +670,7 @@ void CharPanel_Draw() {
         UIK::Scrollbar(x + w - px(24), gy, gh, top, visRows, rows);
     } else if (m.menu) {
         // creation hub: the steps in order, the character so far on the right
-        float rowH = px(64), cw = px(600);
+        float rowH = px(64), cw = px(R::Narrow(w) ? 440 : 600);
         for (int i = 0; i < (int)g_steps.size(); i++) {
             const Step& st = g_steps[i];
             float ry = ly + i * rowH;
@@ -780,10 +780,10 @@ void CharPanel_Draw() {
         std::string d = Describe();
         if (d != g_descKey) { g_descKey = d; g_descScroll = 0; }
         PushClip(dx + px(10), dy + px(10), dw - px(20), dh - px(20));
-        float full = TextWrap(FONT_BODY, px(19), 0, 0, dw - px(44), d.c_str(), Theme::Text, 0, 1.25f, true);
+        float full = TextWrap(FONT_BODY, ReadPx(19), 0, 0, dw - px(44), d.c_str(), Theme::Text, 0, 1.25f, true);
         float maxS = fmaxf(0.0f, full - dh + px(30));
         g_descScroll = fminf(fmaxf(g_descScroll, 0.0f), maxS);
-        TextWrap(FONT_BODY, px(19), dx + px(20), dy + px(16) - g_descScroll, dw - px(44), d.c_str(), Theme::Text.alpha(0.92f * a), 0, 1.25f);
+        TextWrap(FONT_BODY, ReadPx(19), dx + px(20), dy + px(16) - g_descScroll, dw - px(44), d.c_str(), Theme::Text.alpha(0.92f * a), 0, 1.25f);
         PopClip();
         if (maxS > 0) { float t2 = dh * dh / full; RoundRect(dx + dw - px(10), dy + (dh - t2) * (g_descScroll / maxS), px(4), t2, px(2), Theme::GoldDim.alpha(a)); }
     }
