@@ -59,6 +59,7 @@ struct Model {
     bool menu = false;                                    // only buttons: shown as a menu
     bool portraits = false;                               // portrait picker
     std::vector<std::string> pics; int picSel = -1;
+    int picMax = 0;                                       // portraits the game has a tab for
 };
 
 Model g_m;
@@ -84,6 +85,11 @@ void BuildPortraits(Model& m) {
     if (n < 0 || n > 5000 || !refs || !Readable(refs, (size_t)n * 17)) return;
     for (int i = 0; i < n; i++) { char r[17] = {}; memcpy(r, refs + i * 17, 16); m.pics.push_back(r); }
     m.picSel = F<int>(ps + PS_Tabs, 0x10);
+    // PickPortrait clicks tab i of the game's tab set: clicking past the last tab crashes the game
+    int tabs = F<int>(ps + PS_Tabs, 0x20);                // CGuiTabSet count (array +0x18 / count +0x20)
+    m.picMax = tabs > 0 && tabs < n ? tabs : n;
+    static int lastN = -1, lastTabs = -1;
+    if (n != lastN || tabs != lastTabs) { Log("portraits: %d in list, %d tabs, selected %d", n, tabs, m.picSel); lastN = n; lastTabs = tabs; }
     m.portraits = true;
 }
 void PickPortrait(int i) {
@@ -459,7 +465,7 @@ bool CharPanel_Input() {
         if (g_pad.Repeat(PB_DUP) || g_pad.Repeat(PB_LUP)) c -= COLS;
         if (g_pad.Repeat(PB_RB)) c += COLS * 3;
         if (g_pad.Repeat(PB_LB)) c -= COLS * 3;
-        if (n) { c = std::max(0, std::min(n - 1, c)); if (c != g_picCur) { g_picCur = c; PickPortrait(c); } }
+        if (n) { c = std::max(0, std::min(m.picMax - 1, c)); if (c != g_picCur) { g_picCur = c; PickPortrait(c); } }
         if (n && (g_pad.Pressed(PB_A) || g_pad.Pressed(PB_START))) { if (m.picSel != g_picCur) PickPortrait(g_picCur); Press(Button("OkButton")); }
         if (g_pad.Pressed(PB_B)) Press(Button("CancelButton"));
         return true;
@@ -647,7 +653,8 @@ void CharPanel_Draw() {
         RoundRect(lx, ly, pw, ph, px(12), Col(20, 17, 14, (int)(200 * a)));
         if (bt) ImageRounded(bt, lx, ly, pw, ph, px(12), Col(255, 255, 255).alpha(a), 0, 0, 1, 0.78125f);
         RoundRectBorder(lx, ly, pw, ph, px(12), px(1.5f), Theme::Line.alpha(a));
-        char cnt[32]; snprintf(cnt, sizeof cnt, "%d / %d", g_picCur + 1, n);
+        char cnt[32]; if (m.picMax < n) snprintf(cnt, sizeof cnt, "%d / %d (limit %d)", g_picCur + 1, n, m.picMax);
+        else snprintf(cnt, sizeof cnt, "%d / %d", g_picCur + 1, n);
         TextCentered(FONT_BODY, px(18), lx + pw * 0.5f, ly + ph + px(14), cnt, Theme::TextDim.alpha(a));
         PushClip(gx - px(4), gy - px(4), gw + px(8), gh + px(8));
         int loads = 0;
