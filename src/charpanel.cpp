@@ -35,7 +35,7 @@ const char* HANDLED[] = {"CCharacterClassPanel", "CCharacterLevelUpAbilitiesPane
                          "CCharacterSchoolsPanel", "CCharacterDomainPanel", "CCharacterFamiliarPanel",
                          "CCharacterPackagesPanel", "CCharacterLevelUpSummaryPanel", "CCharacterRacePanel",
                          "CCharacterSexPanel", "CCharacterAlignmentPanel", "CCharacterGenerationPanel",
-                         "CCharacterPortraitPanel", "CCharacterInfoPanel"};
+                         "CCharacterInfoPanel"};
 
 enum Kind { K_INFO, K_OTHER, K_CLASS, K_SKILL, K_FEAT, K_SPELL, K_DOMAIN, K_RACE, K_SCHOOL, K_FAMILIAR, K_PACKAGE };
 
