@@ -19,6 +19,7 @@ journal, map, system menu and the death screen, in several areas of the original
 
 The HUD will set itself to "Narrow Screen Mode" if your window width is detected to be low.
 This is mostly meant for split-screen coop play using Nucleus Coop or PartyDeck.
+
 ![Narrow Screen mode](screenshots/16-NarrowScreenMode.jpg)
 
 ## Install
