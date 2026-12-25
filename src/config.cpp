@@ -34,6 +34,7 @@ void Config_Load(const char* ini) {
     c.invertCamY = geti("Camera", "InvertY", 0, ini);
     c.targetRange = getf("Targeting", "Range", 12.0f, ini);
     c.interactRange = getf("Targeting", "InteractRange", 5.0f, ini);
+    c.nearbyRadius = getf("Targeting", "NearbyRadius", 10.0f, ini);
     c.rumble = geti("Controls", "Rumble", 1, ini);
     Log("config: enabled=%d hud=%d dialog=%d menus=%d", c.enabled, c.newHud, c.newDialog, c.newMenus);
 }
