@@ -13,6 +13,7 @@ struct Config {
     float camYawSpeed = 1.0f, camPitchSpeed = 0.8f, camZoomSpeed = 0.8f;   // 1.0 = keyboard speed
     int invertCamX = 0, invertCamY = 0;
     float targetRange = 12.0f, interactRange = 5.0f;
+    float nearbyRadius = 10.0f;   // the "nearby" list
     int rumble = 1;
     float uiScale = 0.0f;      // 0 = auto
     float hudScale = 0.0f;     // 0 = auto (follows uiScale when that is set)
