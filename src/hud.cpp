@@ -409,6 +409,41 @@ static void DrawFeed() {
     (void)lh;
 }
 
+// list of nearby things (hold RB); the input side is in control.cpp
+static void DrawNearby(void* pl) {
+    if (!g_ctl.nearbyOpen) return;
+    int n = (int)g_ctl.nearby.size(), sel = g_ctl.nearbySel;
+    const int VIS = 8;
+    int top = std::max(0, std::min(sel - VIS / 2, n - VIS));
+    int rows = std::max(1, std::min(n, VIS));
+    float w = px(440), rowH = px(46), h = px(64) + rows * rowH + px(56);
+    float x = W() - w - px(32), y = px(290);                 // under the minimap
+    UIK::Panel(x, y, w, h, px(14), 0.95f);
+    Text(FONT_TITLE, px(24), x + px(20), y + px(14), "Nearby", Theme::Gold);
+    char cnt[24]; snprintf(cnt, sizeof cnt, "%d / %d", n ? sel + 1 : 0, n);
+    TextRight(FONT_BODY, px(18), x + w - px(20), y + px(20), cnt, Theme::TextDim);
+    float ry = y + px(56);
+    if (!n) Text(FONT_BODY, px(20), x + px(20), ry + px(10), "Nothing within reach", Theme::TextDim);
+    Vec3 pp = Pos(pl);
+    for (int i = top; i < n && i < top + VIS; i++, ry += rowH) {
+        void* o = GetObj(g_ctl.nearby[i]);
+        if (!o) continue;
+        if (i == sel) RoundRect(x + px(8), ry, w - px(16), rowH - px(4), px(8), Col(92, 70, 36, 220));
+        std::string name = GD::ObjName(g_ctl.nearby[i]);
+        if (name.empty()) name = Type(o) == OT_TRIGGER ? "Trap or passage" : "Unnamed";
+        Vec3 p = Pos(o);
+        char d[16]; snprintf(d, sizeof d, "%.0f m", sqrtf((p.x - pp.x) * (p.x - pp.x) + (p.y - pp.y) * (p.y - pp.y)));
+        TextFit(FONT_BODY, px(22), x + px(20), ry + px(8), w - px(120), name.c_str(), ReactionCol(o));
+        TextRight(FONT_BODY, px(18), x + w - px(20), ry + px(10), d, Theme::TextDim);
+    }
+    float hy = y + h - px(46), hx = x + px(20);
+    if (n) {
+        hx += UIK::Hint(GL_A, "Go / act", hx, hy, px(28)) + px(22);
+        hx += UIK::Hint(GL_X, "Actions", hx, hy, px(28)) + px(22);
+    }
+    UIK::Hint(GL_B, "Close", hx, hy, px(28));
+}
+
 void HUD_Draw() {
     if (!g_cfg.newHud) return;
     void* pl = Player();
@@ -418,6 +453,7 @@ void HUD_Draw() {
     DrawTarget(pl);
     DrawActions();
     DrawFeed();
+    DrawNearby(pl);
     if (g_cfg.minimap) { float ms = px(230); Map_DrawMinimap(W() - px(40) - ms, px(40), ms, 0.95f); }
     if (GD::IsPaused()) {
         float w = px(560), h = px(52);
