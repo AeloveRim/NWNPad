@@ -1,4 +1,5 @@
 // NWNPad - twin-stick gameplay controls
+#include <unordered_map>
 #include "control.h"
 #include "navcursor.h"
 #include "quickbar.h"
@@ -136,7 +137,20 @@ static bool CreatureDead(void* o) {
     return mx > 0 && cur <= 0;
 }
 
-static void GatherCandidates(void* player, bool includeSelf) {
+// each trigger once, and again when its flags change: shows which of them the filters below let through
+static void LogTrigger(void* o, void* player) {
+    static std::unordered_map<uint32_t, int> seen;
+    int vis = F<uint8_t>(o, OFS::Obj_Visible), sel = F<int>(o, OFS::Obj_Selectable);
+    int state = (vis ? 1 : 0) | (sel ? 2 : 0);
+    auto it = seen.find(Id(o));
+    if (it != seen.end() && it->second == state) return;
+    seen[Id(o)] = state;
+    Vec3 p = Pos(o), pp = Pos(player);
+    Log("trigger %08x '%s' visible %d selectable %d at (%.1f %.1f %.1f), hero (%.1f %.1f %.1f)",
+        Id(o), GD::ObjName(Id(o)).c_str(), vis, sel, p.x, p.y, p.z, pp.x, pp.y, pp.z);
+}
+
+static void GatherCandidates(void* player, bool includeSelf, float radius = 0.0f) {
     g_cands.clear();
     void* area = F<void*>(player, OFS::Obj_Area);
     if (!area) return;
@@ -149,7 +163,8 @@ static void GatherCandidates(void* player, bool includeSelf) {
         void* o = GetObj(ids[i]);
         if (!o) continue;
         uint8_t t = Type(o);
-        if (t != OT_CREATURE && t != OT_ITEM && t != OT_PLACEABLE && t != OT_DOOR) continue;
+        if (t != OT_CREATURE && t != OT_ITEM && t != OT_PLACEABLE && t != OT_DOOR && t != OT_TRIGGER) continue;
+        if (t == OT_TRIGGER) LogTrigger(o, player);               // floor traps are triggers
         if (!F<uint8_t>(o, OFS::Obj_Visible)) continue;
         if (!F<int>(o, OFS::Obj_Selectable)) continue;
         uint32_t id = Id(o);
@@ -164,6 +179,7 @@ static void GatherCandidates(void* player, bool includeSelf) {
         bool hostile = IsHostile(o);
         float range = (t == OT_CREATURE) ? g_cfg.targetRange : g_cfg.interactRange + 2.0f;
         if (g_ctl.pauseCursor) range = 45.0f;            // the pointer can reach anything on screen
+        if (radius > 0.0f) range = radius;
         if (id != pid && d > range) continue;
         Cand c{};
         c.obj = o; c.id = id; c.type = t; c.dist = d; c.hostile = hostile;
@@ -199,6 +215,41 @@ static void UpdateSoftTarget(void* player) {
     Cand* cur = FindCand(g_ctl.softTarget);
     if (cur && best && cur != best && best->score > cur->score * 0.7f) best = cur;   // hysteresis
     g_ctl.softTarget = best ? best->id : 0;
+}
+
+// ---- "nearby" list: hold RB, choose, and the hero goes there ------------------------------------
+static void OpenNearby(void* player) {
+    GatherCandidates(player, false, g_cfg.nearbyRadius);
+    std::sort(g_cands.begin(), g_cands.end(), [](const Cand& a, const Cand& b) { return a.dist < b.dist; });
+    g_ctl.nearby.clear();
+    for (auto& c : g_cands) g_ctl.nearby.push_back(c.id);
+    g_ctl.nearbySel = 0;
+    g_ctl.nearbyOpen = true;
+    Log("nearby: %d objects within %.1f", (int)g_ctl.nearby.size(), g_cfg.nearbyRadius);
+}
+static void OpenRadialOn(void* obj);
+static void NearbyControl() {
+    auto& v = g_ctl.nearby;
+    for (size_t i = 0; i < v.size();) { if (GetObj(v[i])) i++; else v.erase(v.begin() + i); }
+    int n = (int)v.size();
+    if (g_pad.Pressed(PB_B)) { g_ctl.nearbyOpen = false; g_ctl.locked = false; return; }
+    if (!n) { g_ctl.softTarget = 0; return; }
+    int s = g_ctl.nearbySel;
+    if (g_pad.Repeat(PB_DDOWN) || g_pad.Repeat(PB_LDOWN) || g_pad.Repeat(PB_RB)) s++;
+    if (g_pad.Repeat(PB_DUP) || g_pad.Repeat(PB_LUP) || g_pad.Repeat(PB_LB)) s--;
+    s = (s + n) % n;
+    g_ctl.nearbySel = s;
+    g_ctl.softTarget = v[s];          // the hud marks it and names it
+    g_ctl.locked = true;
+    void* o = GetObj(v[s]);
+    if (g_pad.Pressed(PB_A)) {
+        g_ctl.nearbyOpen = false;
+        Log("nearby: default action on %08x type %d", v[s], Type(o));
+        DefaultAction(o);
+    } else if (g_pad.Pressed(PB_X)) {
+        g_ctl.nearbyOpen = false;
+        OpenRadialOn(o);
+    }
 }
 
 static void CycleTarget(void* player, int dir) {
@@ -555,8 +606,8 @@ void Control_PreInput(void* in) {
     g_ctl.inActionTargetMode = capType == TYPE_ACTIONTARGET;
 
     g_padGameplay = false;
-    if (Control_UIWantsInput()) { g_moving = false; g_aArmed = false; return; }
-    if (!player) { g_moving = false; return; }
+    if (Control_UIWantsInput()) { g_moving = false; g_aArmed = false; g_ctl.nearbyOpen = false; return; }
+    if (!player) { g_moving = false; g_ctl.nearbyOpen = false; return; }
     g_padGameplay = g_pad.now - g_ctl.lastPadUse < 30.0;
 
     // --- aim / move direction from left stick (camera relative)
@@ -572,12 +623,13 @@ void Control_PreInput(void* in) {
     // ignore it until it returns to the centre, otherwise walking cancels the chosen action
     {
         static bool wasMenu = false, lock = false;
-        bool menu = g_ctl.radialOpen || g_ctl.inActionTargetMode;
+        bool menu = g_ctl.radialOpen || g_ctl.inActionTargetMode || g_ctl.nearbyOpen;
         if (menu) lock = true;
         else if (wasMenu || lock) lock = g_moveMag > 0.15f;
         wasMenu = menu;
         if (lock && !menu) g_moveMag = 0.0f;
     }
+    if (g_ctl.nearbyOpen) g_moveMag = 0.0f;       // the stick moves through the list
     if (g_moveMag > 0.0f && !g_ctl.radialOpen) {
         float wx = fx * g_pad.ly + rxv * g_pad.lx;
         float wy = fy * g_pad.ly + ryv * g_pad.lx;
@@ -594,6 +646,11 @@ void Control_PreInput(void* in) {
 
     // --- radial menu open: sticks pick the entry
     if (g_ctl.radialOpen) { g_aArmed = false; RadialControl(cap); return; }
+
+    if (g_ctl.nearbyOpen) {
+        if (GD::IsPaused() || g_ctl.inActionTargetMode || g_ctl.giveItem) g_ctl.nearbyOpen = false;
+        else { g_aArmed = false; NearbyControl(); return; }
+    }
 
     // --- camera (right stick)
     if (!g_ctl.radialOpen) {
@@ -636,7 +693,16 @@ void Control_PreInput(void* in) {
     GatherCandidates(player, g_ctl.inActionTargetMode);
     if (g_ctl.pauseCursor) PauseCursor(player);
     else UpdateSoftTarget(player);
-    if (g_pad.Pressed(PB_RB)) CycleTarget(player, +1);
+    // RB: tap = next target, hold = list of nearby things (while paused it only cycles)
+    {
+        static bool rbArmed = false;
+        if (g_pad.Pressed(PB_RB)) {
+            if (g_ctl.pauseCursor) CycleTarget(player, +1);
+            else rbArmed = true;
+        }
+        if (rbArmed && g_pad.Held(PB_RB) > 0.35 && !g_pad.Down(PB_LB)) { rbArmed = false; OpenNearby(player); return; }
+        if (rbArmed && g_pad.Released(PB_RB)) { rbArmed = false; CycleTarget(player, +1); }
+    }
     // LB: tap = previous target, hold + right stick = camera tilt
     {
         static bool lbTilt = false;
