@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 void Control_Init();
 void Control_PreInput(void* internal);
 void Control_PostInput(void* internal);
@@ -17,6 +18,9 @@ struct ControlState {
     float curX = 0.5f, curY = 0.5f;   // pointer, normalized screen (y down)
     bool curGround = false;      // pointer is over walkable ground (no object)
     uint32_t giveItem = 0;       // choosing who gets this item (pointer / targets)
+    bool nearbyOpen = false;     // "nearby" list (hold RB)
+    std::vector<uint32_t> nearby;    // object ids, nearest first
+    int nearbySel = 0;
 };
 extern ControlState g_ctl;
 void Control_ClickQuickSlot(int bank, int slot);
