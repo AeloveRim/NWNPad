@@ -8,6 +8,7 @@
 #include <string>
 #include <cstring>
 #include <cstdio>
+#include <algorithm>
 #include <GL/gl.h>
 #include <GL/glext.h>
 #define STB_IMAGE_IMPLEMENTATION
@@ -88,7 +89,31 @@ std::string Tlk(uint32_t strref) {
 }
 
 // ---- texture decoding ------------------------------------------------------------------------
-static uint32_t UploadDXT(const uint8_t* d, size_t n, int w, int h, bool dxt5, int& outW, int& outH) {
+// Turns one DXT image upside down without recompressing: the rows of 4x4 blocks are reversed, and
+// the pixel rows inside each block (images under 4 high only use the first h of them).
+static void FlipDXT(uint8_t* d, int w, int h, bool dxt5) {
+    int block = dxt5 ? 16 : 8;
+    int bw = (w + 3) / 4, bh = (h + 3) / 4, rows = h < 4 ? h : 4;
+    size_t line = (size_t)bw * block;
+    for (int y = 0; y < bh / 2; y++) std::swap_ranges(d + y * line, d + (y + 1) * line, d + (bh - 1 - y) * line);
+    for (size_t b = 0; b < (size_t)bw * bh; b++) {
+        uint8_t* p = d + b * block;
+        if (dxt5) {                       // alpha: 2 end values, then 12 bits of indices per row
+            uint64_t bits = 0, out;
+            memcpy(&bits, p + 2, 6);
+            out = bits;
+            for (int r = 0; r < rows; r++) {
+                int from = 12 * (rows - 1 - r);
+                out = (out & ~(0xfffull << (12 * r))) | (((bits >> from) & 0xfff) << (12 * r));
+            }
+            memcpy(p + 2, &out, 6);
+            p += 8;
+        }
+        std::reverse(p + 4, p + 4 + rows);   // colour: one byte of indices per row
+    }
+}
+
+static uint32_t UploadDXT(const uint8_t* d, size_t n, int w, int h, bool dxt5, bool flip, int& outW, int& outH) {
     int fmt = dxt5 ? GL_COMPRESSED_RGBA_S3TC_DXT5_EXT : GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
     int block = dxt5 ? 16 : 8;
     int sizes[16]; int mips = 0; size_t used = 0; int mw = w, mh = h;
@@ -101,10 +126,21 @@ static uint32_t UploadDXT(const uint8_t* d, size_t n, int w, int h, bool dxt5, i
     }
     if (!mips) return 0;
     outW = w; outH = h;
+    std::vector<uint8_t> flipped;
+    if (flip) {
+        flipped.assign(d, d + used);
+        size_t at = 0; int fw = w, fh = h;
+        for (int m = 0; m < mips; m++) {
+            FlipDXT(flipped.data() + at, fw, fh, dxt5);
+            at += sizes[m];
+            fw = fw > 1 ? fw / 2 : 1; fh = fh > 1 ? fh / 2 : 1;
+        }
+        d = flipped.data();
+    }
     return R::CreateTextureCompressed(w, h, fmt, d, (int)used, mips, sizes);
 }
 
-static uint32_t DecodeDDS(const std::vector<uint8_t>& v, int& w, int& h) {
+static uint32_t DecodeDDS(const std::vector<uint8_t>& v, bool flip, int& w, int& h) {
     if (v.size() < 24) return 0;
     const uint8_t* d = v.data();
     if (memcmp(d, "DDS ", 4) == 0 && v.size() > 128) {
@@ -113,12 +149,12 @@ static uint32_t DecodeDDS(const std::vector<uint8_t>& v, int& w, int& h) {
         bool dxt5 = four == 0x35545844 || four == 0x34545844;   // DXT5/DXT4
         bool dxt1 = four == 0x31545844;
         if (!dxt1 && !dxt5) return 0;
-        return UploadDXT(d + 128, v.size() - 128, ww, hh, dxt5, w, h);
+        return UploadDXT(d + 128, v.size() - 128, ww, hh, dxt5, flip, w, h);
     }
     // BioWare DDS: width, height, colours (3 = DXT1, 4 = DXT5), base level size, alpha mean (float)
     uint32_t ww = *(uint32_t*)d, hh = *(uint32_t*)(d + 4), bpp = *(uint32_t*)(d + 8);
     if (ww == 0 || hh == 0 || ww > 4096 || hh > 4096 || (bpp != 3 && bpp != 4)) return 0;
-    return UploadDXT(d + 20, v.size() - 20, ww, hh, bpp == 4, w, h);
+    return UploadDXT(d + 20, v.size() - 20, ww, hh, bpp == 4, flip, w, h);
 }
 
 static uint32_t DecodeTGA(const std::vector<uint8_t>& v, int& w, int& h) {
@@ -128,6 +164,16 @@ static uint32_t DecodeTGA(const std::vector<uint8_t>& v, int& w, int& h) {
     uint32_t t = R::CreateTexture(w, h, px);
     stbi_image_free(px);
     return t;
+}
+
+// which file format a portrait came in (v = the data that was decoded), to track down flipped ones
+static void LogPortrait(const char* name, const std::vector<uint8_t>& v, int w, int h) {
+    if (v.size() > 128 && memcmp(v.data(), "DDS ", 4) == 0)
+        Log("portrait '%s': standard DDS %.4s %dx%d", name, (const char*)v.data() + 84, w, h);
+    else if (v.size() > 20 && (*(const uint32_t*)(v.data() + 8) == 3 || *(const uint32_t*)(v.data() + 8) == 4) && *(const uint32_t*)v.data() == (uint32_t)w)
+        Log("portrait '%s': BioWare DDS %dx%d", name, w, h);
+    else if (v.size() > 18)
+        Log("portrait '%s': TGA %dx%d type %d, %d-bit, descriptor 0x%02x", name, w, h, v[2], v[16], v[17]);
 }
 
 // textures load on the render thread: a few milliseconds' worth per frame, the rest on later frames
@@ -151,10 +197,11 @@ uint32_t Res_Texture(const char* resref, int* outW, int* outH) {
     LoadTimer lt;
     TexEntry e{0, 0, 0};
     std::vector<uint8_t> v;
-    if (Res_Load(key.c_str(), 2033, v)) e.tex = DecodeDDS(v, e.w, e.h);   // DDS
+    if (Res_Load(key.c_str(), 2033, v)) e.tex = DecodeDDS(v, key.compare(0, 3, "po_") == 0, e.w, e.h);   // DDS (portraits are stored bottom-up)
     if (!e.tex && Res_Load(key.c_str(), 3, v)) e.tex = DecodeTGA(v, e.w, e.h);   // TGA
     g_texCache[key] = e;
     if (!e.tex) Log("texture '%s' not found", key.c_str());
+    else if (key.compare(0, 3, "po_") == 0 && !v.empty()) LogPortrait(key.c_str(), v, e.w, e.h);
     if (outW) *outW = e.w;
     if (outH) *outH = e.h;
     return e.tex;
