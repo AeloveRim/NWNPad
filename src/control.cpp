@@ -15,6 +15,7 @@
 #include "hub.h"
 #include "gamedata.h"
 #include "questmark.h"
+#include "dialog.h"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -592,10 +593,85 @@ static void QuickSlots() {
     for (auto& e : m) if (g_pad.Pressed(e.btn)) Control_ClickQuickSlot(bank, e.slot);
 }
 
+// ---- auto-pause --------------------------------------------------------------------------------
+// The pause key is a toggle, so it is only ever sent while the game is running. In multiplayer each
+// window runs this on its own: the host pauses at once, the others wait a moment and give up if the
+// game got paused meanwhile, so two windows don't cancel each other out.
+static bool HostileNear(void* player) {
+    void* area = F<void*>(player, OFS::Obj_Area);
+    if (!area) return false;
+    int n = F<int>(area, OFS::Area_ObjCount);
+    uint32_t* ids = F<uint32_t*>(area, OFS::Area_ObjIds);
+    if (!ids || n <= 0 || n > 100000) return false;
+    Vec3 pp = Pos(player);
+    for (int i = 0; i < n; i++) {
+        void* o = GetObj(ids[i]);
+        if (!o || o == player || !IsHostile(o) || !F<uint8_t>(o, OFS::Obj_Visible) || CreatureDead(o)) continue;
+        Vec3 p = Pos(o);
+        float dx = p.x - pp.x, dy = p.y - pp.y;
+        if (fabsf(p.z - pp.z) <= 4.0f && dx * dx + dy * dy <= 15.0f * 15.0f) return true;
+    }
+    return false;
+}
+
+static void AutoPause() {
+    static uint32_t lastId = 0, lastArea = 0;
+    static double nextScan = 0, lastHostile = -100, fireAt = -1;
+    static bool fighting = false, hostile = false;
+    static float lastHp = -1;
+    static double lastFrame = 0, played = 0;     // seconds of unpaused fighting since the last pause
+    double dt = g_pad.now - lastFrame;
+    lastFrame = g_pad.now;
+    void* player = Player();
+    if (!player) { fireAt = -1; lastId = 0; return; }
+    void* ar = F<void*>(player, OFS::Obj_Area);
+    uint32_t aid = ar ? F<uint32_t>(ar, OFS::Area_Id) : 0;
+    if (Id(player) != lastId || aid != lastArea) {
+        if (Id(player) != lastId) lastHp = -1;
+        lastId = Id(player); lastArea = aid;
+        fighting = hostile = false; played = 0; fireAt = -1; nextScan = g_pad.now + 1.0;
+    }
+    const char* why = nullptr;
+    if (g_pad.now >= nextScan) {
+        nextScan = g_pad.now + 0.2;
+        hostile = HostileNear(player);
+        if (hostile) {
+            if (!fighting && g_cfg.autoPauseCombat) why = "combat";
+            fighting = true; lastHostile = g_pad.now;
+        } else if (g_pad.now - lastHostile > 6.0) fighting = false;     // one round without enemies: over
+        GD::HP hp = GD::CreatureHP(player);
+        if (hp.known && hp.max > 0) {
+            float f = (float)hp.cur / hp.max;
+            for (int n = 1; n < 100; n++) {       // each threshold as it is crossed; several at once: one pause
+                float limit = n / 100.0f;
+                if (g_cfg.autoPauseHP[n] && hp.cur > 0 && lastHp >= limit && f < limit) why = "low hit points";
+            }
+            lastHp = f;
+        }
+    }
+    // every N seconds: the count starts again after any pause, whoever made it
+    if (!fighting || GD::IsPaused()) played = 0;
+    else if (hostile && !Dialog_Active() && dt > 0 && dt < 0.5) played += dt;
+    if (g_cfg.autoPauseEvery > 0 && played >= g_cfg.autoPauseEvery) { played = 0; if (!why) why = "timer"; }
+    if (why && fireAt < 0 && !GD::IsPaused()) {
+        bool host = ((int (*)(void*))A(0x1406ac430))(App()) != 0;      // saving allowed = not a client
+        LARGE_INTEGER t; QueryPerformanceCounter(&t);
+        fireAt = g_pad.now + (host ? 0.0 : 0.6 + (t.QuadPart % 1000) * 0.0006);
+        Log("auto-pause: %s", why);
+    }
+    if (fireAt < 0) return;
+    if (GD::IsPaused() || Dialog_Active()) { fireAt = -1; return; }
+    if (g_pad.now >= fireAt) {
+        fireAt = -1;
+        HandleInputEvent(0x60, 1); HandleInputEvent(0x60, 0);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 void Control_PreInput(void* in) {
     Pad_Update();
     if (!g_cfg.enabled) return;
+    if (!G::Loading()) AutoPause();
     if (g_pad.held || g_pad.lx || g_pad.ly || g_pad.rx || g_pad.ry) { g_ctl.padActive = true; g_ctl.lastPadUse = g_pad.now; }
     if (!g_pad.connected) { g_moving = false; Control_UIWantsInput(); return; }   // keeps HUD / panels in sync
 
