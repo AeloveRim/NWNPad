@@ -32,7 +32,7 @@ const uintptr_t VA_Internal_SendLoadGame = 0x1406df280;          // (internal, n
 // COptionsPanel button callbacks (Win): {object, function} pairs filled in PostAttachmentInitialize
 const size_t OP_SaveChar = 0x418, OP_Video = 0x500, OP_Controls = 0x6d0, OP_Exit = 0x7b8, OP_Game = 0x988;
 
-enum Act { A_RESUME, A_QUICKSAVE, A_SAVE, A_LOAD, A_REST, A_SAVECHAR, A_GAME, A_VIDEO, A_CONTROLS, A_PAUSE_COMBAT, A_PAUSE_HP, A_PAUSE_EVERY, A_EXIT };
+enum Act { A_RESUME, A_QUICKSAVE, A_SAVE, A_LOAD, A_REST, A_SAVECHAR, A_GAME, A_VIDEO, A_CONTROLS, A_PAUSE_COMBAT, A_PAUSE_HP, A_PAUSE_EVERY, A_PICK_PLAYERS, A_EXIT };
 struct Entry { Act act; const char* label; const char* desc; };
 const Entry ENTRIES[] = {
     {A_RESUME, "Resume", "Back to the game."},
@@ -47,6 +47,7 @@ const Entry ENTRIES[] = {
     {A_PAUSE_COMBAT, "Pause on combat", "Pause the game when a fight starts. In multiplayer this pauses everyone."},
     {A_PAUSE_HP, "Pause on low HP", "Pause when your hit points drop below each lit share. Left / right picks one, A turns it on or off. In multiplayer this pauses everyone."},
     {A_PAUSE_EVERY, "Pause every", "While enemies are near, pause again after this much play. 6 seconds is one round. In multiplayer this pauses everyone."},
+    {A_PICK_PLAYERS, "Heal other players", "List other players in the area in the party picker (hold a helpful spell's button), next to you and your companions."},
     {A_EXIT, "Exit to main menu", "Leave the current game. You will be asked to confirm."},
 };
 const int N = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
@@ -228,6 +229,10 @@ void Do(Act a) {
         g_cfg.autoPauseCombat = !g_cfg.autoPauseCombat;
         Config_Save("AutoPause", "Combat", g_cfg.autoPauseCombat);
         return;
+    case A_PICK_PLAYERS:
+        g_cfg.pickerPlayers = !g_cfg.pickerPlayers;
+        Config_Save("Controls", "PickerPlayers", g_cfg.pickerPlayers);
+        return;
     case A_PAUSE_EVERY:              // off, 6, 12, 18 seconds
         g_cfg.autoPauseEvery = g_cfg.autoPauseEvery >= 18 ? 0 : g_cfg.autoPauseEvery / 6 * 6 + 6;
         Config_Save("AutoPause", "Every", g_cfg.autoPauseEvery);
@@ -372,9 +377,10 @@ void Draw(float x, float y, float w, float h, float a) {
         Col c = !en ? Theme::TextFaint : sel ? Col(255, 244, 222) : Theme::Text;
         float fs = px(25);
         Text(FONT_TITLE, fs, lx + px(26), ry + (rowH - LineHeight(FONT_TITLE, fs)) * 0.5f, e.label, c.alpha(a));
-        if (e.act == A_PAUSE_COMBAT || e.act == A_PAUSE_EVERY) {
+        if (e.act == A_PAUSE_COMBAT || e.act == A_PAUSE_EVERY || e.act == A_PICK_PLAYERS) {
             char v[16] = "Off";
             if (e.act == A_PAUSE_COMBAT && g_cfg.autoPauseCombat) snprintf(v, sizeof v, "On");
+            if (e.act == A_PICK_PLAYERS && g_cfg.pickerPlayers) snprintf(v, sizeof v, "On");
             if (e.act == A_PAUSE_EVERY && g_cfg.autoPauseEvery > 0) snprintf(v, sizeof v, "%d s", g_cfg.autoPauseEvery);
             TextRight(FONT_BODY_BOLD, px(20), lx + lw - px(22), ry + (rowH - LineHeight(FONT_BODY_BOLD, px(20))) * 0.5f, v, (strcmp(v, "Off") ? Theme::Gold : Theme::TextFaint).alpha(a));
         }
@@ -388,7 +394,7 @@ void Draw(float x, float y, float w, float h, float a) {
                 TextCentered(FONT_BODY_BOLD, px(18), cx + cw * 0.5f, cy + (ch - LineHeight(FONT_BODY_BOLD, px(18))) * 0.5f, t, (on ? Col(30, 20, 8) : Theme::TextFaint).alpha(a));
             }
         }
-        if (i == 1 || i == 4 || i == 8 || i == 11) RoundRect(lx + px(16), ry + rowH - px(1), lw - px(32), px(1), 0, Theme::Line.alpha(0.25f * a));
+        if (i == 1 || i == 4 || i == 8 || i == 11 || i == 12) RoundRect(lx + px(16), ry + rowH - px(1), lw - px(32), px(1), 0, Theme::Line.alpha(0.25f * a));
     }
     // right: where you are + what the entry does
     float rx = lx + lw + px(70), rw = x + w - px(60) - rx;

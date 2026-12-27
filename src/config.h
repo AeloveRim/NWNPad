@@ -15,6 +15,7 @@ struct Config {
     float targetRange = 12.0f, interactRange = 5.0f;
     float nearbyRadius = 10.0f;   // the "nearby" list
     int rumble = 1;
+    int pickerPlayers = 1;     // other players in the party picker
     int autoPauseCombat = 0;   // pause when a fight starts
     int autoPauseEvery = 0;    // during a fight, pause after this many seconds of play (0 = off)
     bool autoPauseHP[100] = {};  // [n]: pause when hit points drop below n percent

@@ -25,6 +25,7 @@ void Config_Load(const char* ini) {
     Config& c = g_cfg;
     snprintf(g_iniPath, sizeof g_iniPath, "%s", ini);
     c.autoPauseCombat = geti("AutoPause", "Combat", 0, ini);
+    c.pickerPlayers = geti("Controls", "PickerPlayers", 1, ini);
     c.autoPauseEvery = geti("AutoPause", "Every", 0, ini);
     {   // one or several percentages: "50" or "50,25"
         char v[128] = {};
