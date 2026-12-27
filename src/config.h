@@ -15,6 +15,9 @@ struct Config {
     float targetRange = 12.0f, interactRange = 5.0f;
     float nearbyRadius = 10.0f;   // the "nearby" list
     int rumble = 1;
+    int autoPauseCombat = 0;   // pause when a fight starts
+    int autoPauseEvery = 0;    // during a fight, pause after this many seconds of play (0 = off)
+    bool autoPauseHP[100] = {};  // [n]: pause when hit points drop below n percent
     float uiScale = 0.0f;      // 0 = auto
     float hudScale = 0.0f;     // 0 = auto (follows uiScale when that is set)
     int codepage = 0;          // 0 = auto (from game language)
@@ -22,3 +25,5 @@ struct Config {
 };
 extern Config g_cfg;
 void Config_Load(const char* iniPath);
+void Config_Save(const char* section, const char* key, int value);   // writes one setting back to the ini
+void Config_SaveHP();   // the list of hit point thresholds
